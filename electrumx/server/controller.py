@@ -53,8 +53,10 @@ class Notifications(object):
         self._qualifier_association_touched_mp = {}
         
         self._highest_block = -1
+        self.notify_headers = None
 
     async def _maybe_notify(self):
+        '''Notify when the mempool and the blocks agree on a height; True if it did.'''
         tmp, tbp, tassetsmp, tassetsbp = self._touched_mp, self._touched_bp, self._reissued_assets_mp, self._reissued_assets_bp
         tqtbp, thtbp, tbtbp, tftbp, tvtbp, tqatbp = self._qualifier_touched_bp, self._h160_touched_bp, self._broadcast_touched_bp, self._frozen_touched_bp, self._validator_touched_bp, self._qualifier_association_touched_bp
         tqtmp, thtmp, tbtmp, tftmp, tvtmp, tqatmp = self._qualifier_touched_mp, self._h160_touched_mp, self._broadcast_touched_mp, self._frozen_touched_mp, self._validator_touched_mp, self._qualifier_association_touched_mp
@@ -68,7 +70,7 @@ class Notifications(object):
             # Either we are processing a block and waiting for it to
             # come in, or we have not yet had a mempool update for the
             # new block height
-            return
+            return False
         
         touched = tmp.pop(height, {})
         for old in [h for h in tmp if h <= height]:
@@ -121,13 +123,16 @@ class Notifications(object):
         await self.notify(height, touched, touched_assets, touched_qualifiers_that_tagged, touched_h160s_that_were_tagged,
                           touched_assets_that_made_broadcasts, touched_assets_that_were_frozen, touched_assets_that_validator_changed,
                           touched_qualifiers_that_are_in_validator)
+        return True
 
     async def notify(self, height, touched, assets, q, h, b, f, v, qv):
         pass
 
-    async def start(self, height, notify_func):
+    async def start(self, height, notify_func, notify_headers=None):
+        '''notify_headers(height): the new tip alone, for a block whose touched addresses wait for the mempool.'''
         self._highest_block = height
         self.notify = notify_func
+        self.notify_headers = notify_headers
         await self.notify(height, *(set() for _ in range(8)))
 
     async def on_mempool(self, touched, height, reissued,
@@ -156,7 +161,11 @@ class Notifications(object):
         self._validator_touched_bp[height] = validator_touched
         self._qualifier_association_touched_bp[height] = qualifier_association_touched
         self._highest_block = height
-        await self._maybe_notify()
+        # The addresses a block touched wait for a mempool refresh at its height (no double notification), but the
+        # header does not: while blocks keep coming faster than the mempool can match their height, the mempool
+        # never syncs and the tip would never be announced (no header for minutes on a regtest mining every 2 s).
+        if not await self._maybe_notify() and self.notify_headers is not None:
+            await self.notify_headers(height)
 
 # pylint:disable=W0201
 

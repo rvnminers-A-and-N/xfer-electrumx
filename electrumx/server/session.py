@@ -376,15 +376,29 @@ class SessionManager:
                            ])
         return result
 
-    async def _refresh_hsub_results(self, height):
-        '''Refresh the cached header subscription responses to be for height,
-        and record that as notified_height.
-        '''
+    async def _refresh_hsub(self, height):
+        '''Refresh the cached header subscription responses to be for height; the height used.'''
         # Paranoia: a reorg could race and leave state height lower
         height = min(height, self.db.state.height)
         raw = await self.raw_header(height)
         self.hsub_results = {'hex': raw.hex(), 'height': height}
-        self.notified_height = height
+        return height
+
+    async def _refresh_hsub_results(self, height):
+        '''Refresh the cached header subscription responses to be for height,
+        and record that as notified_height.
+        '''
+        self.notified_height = await self._refresh_hsub(height)
+
+    async def _notify_headers(self, height):
+        '''Announce a new tip to header subscribers ahead of the address notifications, which wait for the
+        mempool to reach that height (Notifications.on_block).'''
+        if self.hsub_results and self.hsub_results['height'] == min(height, self.db.state.height):
+            return
+        await self._refresh_hsub(height)
+        async with TaskGroup() as group:
+            for session in self.sessions:
+                await group.spawn(session.notify_header)
 
     def _session_references(self, items, special_strings):
         '''Return a SessionReferences object.'''
@@ -617,7 +631,7 @@ class SessionManager:
             for service in self.env.report_services:
                 self.logger.info(f'advertising service {service}')
             # Start notifications; initialize hsub_results
-            await notifications.start(self.db.state.height, self._notify_sessions)
+            await notifications.start(self.db.state.height, self._notify_sessions, self._notify_headers)
             await self._start_external_servers()
             # Peer discovery should start after the external servers
             # because we connect to ourself
@@ -948,6 +962,9 @@ class SessionBase(RPCSession):
     async def notify(self, touched, height_changed, assets, q, h, b, f, v, qv):
         pass
 
+    async def notify_header(self):
+        pass
+
     def default_framer(self):
         return NewlineFramer(max_size=self.env.max_recv)
 
@@ -1032,6 +1049,7 @@ class ElectrumX(SessionBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.subscribe_headers = False
+        self.header_sent_height = None
         self.connection.max_response_size = self.env.max_send
         self.hashX_subs = {}
         self.asset_subs = set()
@@ -1107,9 +1125,8 @@ class ElectrumX(SessionBase):
         updates or new blocks) and height.
         '''
 
-        if height_changed and self.subscribe_headers:
-            args = (await self.subscribe_headers_result(), )
-            await self.send_notification('blockchain.headers.subscribe', args)
+        if height_changed:
+            await self.notify_header()
 
         touched_assets = assets.intersection(self.asset_subs)
         if touched_assets:
@@ -1208,11 +1225,23 @@ class ElectrumX(SessionBase):
         '''The result of a header subscription or notification.'''
         return self.session_mgr.hsub_results
 
+    async def notify_header(self):
+        '''Send the current tip to a header subscriber, once per tip.'''
+        if not self.subscribe_headers:
+            return
+        res = await self.subscribe_headers_result()
+        if res is None or res['height'] == self.header_sent_height:
+            return
+        self.header_sent_height = res['height']
+        await self.send_notification('blockchain.headers.subscribe', (res, ))
+
     async def headers_subscribe(self):
         '''Subscribe to get raw headers of new blocks.'''
         self.subscribe_headers = True
         self.bump_cost(0.25)
-        return await self.subscribe_headers_result()
+        res = await self.subscribe_headers_result()
+        self.header_sent_height = res['height'] if res else None
+        return res
 
     async def add_peer(self, features):
         '''Add a peer (but only if the peer resolves to the source).'''
