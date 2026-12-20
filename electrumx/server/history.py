@@ -18,8 +18,12 @@ from electrumx.lib import util
 from electrumx.lib.hash import hash_to_hex_str, HASHX_LEN
 
 from electrumx.lib.util import (
-    pack_be_uint32, pack_le_uint64, unpack_be_uint32_from, unpack_le_uint64,
+    pack_be_uint16, pack_be_uint32, pack_le_uint64, unpack_be_uint32_from, unpack_le_uint64,
 )
+
+
+# History compaction walks the hashX keyspace by 2-byte prefix
+COMP_PREFIXES = 65536
 
 
 class History(object):
@@ -225,7 +229,7 @@ class History(object):
     def _flush_compaction(self, cursor, write_items, keys_to_delete):
         '''Flush a single compaction pass as a batch.'''
         # Update compaction state
-        if cursor == (2**8)**4:  # 65536:
+        if cursor == COMP_PREFIXES:
             self.flush_count = self.comp_flush_count
             self.comp_cursor = -1
             self.comp_flush_count = -1
@@ -315,10 +319,16 @@ class History(object):
         write_items = []   # A list of (key, value) pairs
         write_size = 0
 
-        # Loop over 2-byte prefixes
+        # Loop over 2-byte hashX prefixes.  Their width is unrelated to
+        # the 4-byte flush ids that end each key: a 4-byte prefix made a
+        # full compaction 2**32 prefix scans, which never finishes.
         cursor = self.comp_cursor
-        while write_size < limit and cursor < (2**8)**4:  # 65536:
-            prefix = pack_be_uint32(cursor)
+        if cursor >= COMP_PREFIXES:
+            # Saved by the 4-byte prefix scan: every 2-byte prefix below
+            # its top two bytes is done
+            cursor >>= 16
+        while write_size < limit and cursor < COMP_PREFIXES:
+            prefix = pack_be_uint16(cursor)
             write_size += self._compact_prefix(prefix, write_items,
                                                keys_to_delete)
             cursor += 1
@@ -330,7 +340,7 @@ class History(object):
                          'removed {:,d} rows, largest: {:,d}, {:.1f}% complete'
                          .format(len(write_items), write_size / 1000000,
                                  len(keys_to_delete), max_rows,
-                                 100 * cursor / ((2**8)**4)))
+                                 100 * cursor / COMP_PREFIXES))
         return write_size
 
     def _cancel_compaction(self):

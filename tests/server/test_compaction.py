@@ -2,11 +2,12 @@
 
 import array
 import asyncio
+import os
 import random
 from os import environ, urandom
 
 from electrumx.lib.hash import HASHX_LEN
-from electrumx.lib.util import pack_be_uint16, pack_le_uint64
+from electrumx.lib.util import pack_be_uint32, pack_le_uint64
 from electrumx.server.db import DB
 from electrumx.server.env import Env
 
@@ -49,7 +50,7 @@ def check_hashX_compaction(history):
     hist_list = []
     hist_map = {}
     for flush_count, count in pairs:
-        key = hashX + pack_be_uint16(flush_count)
+        key = hashX + pack_be_uint32(flush_count)
         hist = full_hist[cum * 5: (cum+count) * 5]
         hist_map[key] = hist
         hist_list.append(hist)
@@ -65,10 +66,10 @@ def check_hashX_compaction(history):
     assert len(keys_to_delete) == 3
     assert len(hist_map) == len(pairs)
     for n, item in enumerate(write_items):
-        assert item == (hashX + pack_be_uint16(n),
+        assert item == (hashX + pack_be_uint32(n),
                         full_hist[n * row_size: (n + 1) * row_size])
     for flush_count, count in pairs:
-        assert hashX + pack_be_uint16(flush_count) in keys_to_delete
+        assert hashX + pack_be_uint32(flush_count) in keys_to_delete
 
     # Check re-compaction is null
     hist_map = {key: value for key, value in write_items}
@@ -87,7 +88,7 @@ def check_hashX_compaction(history):
     write_size = history._compact_hashX(hashX, hist_map, hist_list,
                                         write_items, keys_to_delete)
     assert write_size == len(hist_list[-1])
-    assert write_items == [(hashX + pack_be_uint16(2), hist_list[-1])]
+    assert write_items == [(hashX + pack_be_uint32(2), hist_list[-1])]
     assert len(keys_to_delete) == 1
     assert write_items[0][0] in keys_to_delete
     assert len(hist_map) == len(pairs)
@@ -110,25 +111,52 @@ def compact_history(history):
         write_size += history._compact_history(limit)
     assert write_size != 0
 
+
+def close_dbs(db):
+    # LevelDB locks are per relative path ('utxo/LOCK') within a process: a
+    # DB left open stops the next test from opening its own
+    db.utxo_db.close()
+    db.asset_db.close()
+    db.suid_db.close()
+    db.history.close_db()
+
+
 async def run_test(db_dir):
     environ.clear()
     environ['DB_DIRECTORY'] = db_dir
     environ['DAEMON_URL'] = ''
-    environ['COIN'] = 'BitcoinSV'
+    environ['COIN'] = 'Ravencoin'
     db = DB(Env())
     await db.open_for_serving()
     history = db.history
+    try:
+        # Test abstract compaction
+        check_hashX_compaction(history)
+        # Now test in with random data
+        histories = create_histories(history)
+        check_written(history, histories)
+        compact_history(history)
+        check_written(history, histories)
 
-    # Test abstract compaction
-    check_hashX_compaction(history)
-    # Now test in with random data
-    histories = create_histories(history)
-    check_written(history, histories)
-    compact_history(history)
-    check_written(history, histories)
+        # A cursor saved by the old 4-byte prefix scan resumes at its top two
+        # bytes, and a pass ends at the 65536 2-byte prefixes
+        history.comp_flush_count = max(history.comp_flush_count, 1)
+        history.comp_cursor = 0x12345678
+        history._compact_history(0)
+        assert history.comp_cursor == 0x1234
+        history.comp_cursor = 0xffff
+        history._compact_history(5 * 1000)
+        assert history.comp_cursor == -1
+        check_written(history, histories)
+    finally:
+        close_dbs(db)
+
 
 def test_compaction(tmpdir):
     db_dir = str(tmpdir)
     print('Temp dir: {}'.format(db_dir))
-    loop = asyncio.get_event_loop()
-    loop.run_until_complete(run_test(db_dir))
+    cwd = os.getcwd()
+    try:
+        asyncio.run(run_test(db_dir))
+    finally:
+        os.chdir(cwd)

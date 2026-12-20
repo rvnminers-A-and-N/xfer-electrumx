@@ -68,9 +68,8 @@ async def compact_history():
 def main():
     logging.basicConfig(level=logging.INFO)
     logging.info('Starting history compaction...')
-    loop = asyncio.get_event_loop()
     try:
-        loop.run_until_complete(compact_history())
+        asyncio.run(compact_history())
     except Exception:
         traceback.print_exc()
         logging.critical('History compaction terminated abnormally')
