@@ -795,7 +795,7 @@ class BlockProcessor:
                 restricted_idx = None
                 # Spend the inputs
                 for txin in tx.inputs:
-                    if txin.is_generation():  # Don't spend block rewards
+                    if txin.spends_no_coin():  # Don't spend block rewards
                         continue
                     utxo_count_delta -= 1
                     cache_value = spend_utxo(bytes(txin.prev_hash), txin.prev_idx)
@@ -1463,7 +1463,7 @@ class BlockProcessor:
 
                 # Restore the inputs
                 for txin in reversed(tx.inputs):
-                    if txin.is_generation():
+                    if txin.spends_no_coin():
                         continue
                     utxo_count_delta += 1
                     n -= undo_entry_len

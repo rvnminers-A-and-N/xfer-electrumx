@@ -39,6 +39,8 @@ from electrumx.lib.util import (
 
 ZERO = bytes(32)
 MINUS_1 = 4294967295
+# Xfer's identity claims spend a dummy outpoint with this index.
+XID_DUMMY_INDEX = 0x58494431
 
 
 class Tx(namedtuple("Tx", "version inputs outputs locktime witness")):
@@ -66,6 +68,13 @@ class TxInput(namedtuple("TxInput", "prev_hash prev_idx script sequence")):
     def is_generation(self):
         '''Test if an input is generation/coinbase like'''
         return self.prev_idx == MINUS_1 and self.prev_hash == ZERO
+
+    def spends_no_coin(self):
+        '''Test if an input spends no coin: a coinbase input, or the dummy
+        input of an Xfer X account claim (index 'XID1'), which no
+        transaction can have as an output and no node keeps as a coin.'''
+        return self.is_generation() or (
+            self.prev_idx == XID_DUMMY_INDEX and self.prev_hash != ZERO)
 
     def serialize(self):
         return b''.join((

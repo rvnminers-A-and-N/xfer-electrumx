@@ -697,7 +697,7 @@ class MemPool(object):
                 txin_pairs = tuple(
                     (txin.prev_hash, txin.prev_idx)
                     for txin in tx.inputs
-                    if not txin.is_generation()
+                    if not txin.spends_no_coin()
                 )
                 txout_tuple_list = []
                 for vout_n, txout in enumerate(tx.outputs):
