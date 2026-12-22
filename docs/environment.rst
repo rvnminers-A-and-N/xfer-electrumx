@@ -22,7 +22,9 @@ These environment variables are always required:
 .. envvar:: COIN
 
   Must be a :attr:`NAME` from one of the :class:`Coin` classes in
-  `lib/coins.py`_.
+  `lib/coins.py`_: ``Ravencoin``, or ``Xfer`` for X Coin (a Ravencoin
+  fork with no mining; :envvar:`NET` ``mainnet``, ``testnet`` or
+  ``regtest``, daemon RPC ports 38442, 48442 and 28442).
 
 .. envvar:: DB_DIRECTORY
 
