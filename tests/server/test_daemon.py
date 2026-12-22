@@ -8,19 +8,21 @@ from aiorpcx import (
     JSONRPCv1, JSONRPCLoose, RPCError, ignore_after,
     Request, )
 
-from electrumx.lib.coins import Bitcoin, CoinError
+from electrumx.lib.coins import Ravencoin, CoinError
 from electrumx.server.daemon import Daemon
 
-coin = Bitcoin
+coin = Ravencoin
 
-# These should be full, canonical URLs
-urls = ['http://rpc_user:rpc_pass@127.0.0.1:8332/',
-        'http://rpc_user:rpc_pass@192.168.0.1:8332/']
+# These should be full, canonical URLs, on the coin's default RPC port
+# (a URL given without a port gets it)
+PORT = coin.RPC_PORT
+urls = [f'http://rpc_user:rpc_pass@127.0.0.1:{PORT}/',
+        f'http://rpc_user:rpc_pass@192.168.0.1:{PORT}/']
 
 
 @pytest.fixture
 def daemon():
-    return Daemon(Bitcoin, ','.join(urls))
+    return Daemon(Ravencoin, ','.join(urls))
 
 
 class ResponseBase(object):
@@ -155,7 +157,7 @@ async def test_set_urls_one(caplog):
         assert daemon.current_url() == urls[0]
         assert len(daemon.urls) == 1
         logged_url = daemon.logged_url()
-        assert logged_url == '127.0.0.1:8332/'
+        assert logged_url == f'127.0.0.1:{PORT}/'
         assert in_caplog(caplog, f'daemon #1 at {logged_url} (current)')
 
 
@@ -166,9 +168,9 @@ async def test_set_urls_two(caplog):
         assert daemon.current_url() == urls[0]
         assert len(daemon.urls) == 2
         logged_url = daemon.logged_url()
-        assert logged_url == '127.0.0.1:8332/'
+        assert logged_url == f'127.0.0.1:{PORT}/'
         assert in_caplog(caplog, f'daemon #1 at {logged_url} (current)')
-        assert in_caplog(caplog, 'daemon #2 at 192.168.0.1:8332')
+        assert in_caplog(caplog, f'daemon #2 at 192.168.0.1:{PORT}')
 
 
 @pytest.mark.asyncio

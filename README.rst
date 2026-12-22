@@ -1,31 +1,58 @@
 ===============================================
-Ravencoin ElectrumX - A fork of ElectrumX
+xfer-electrumx - ElectrumX for Xfer (X Coin)
 ===============================================
 
-For a future network with bigger blocks.
+An Electrum server for `Xfer <https://github.com/NiftyRaven/x-coin>`_
+(X Coin, XFER), a Ravencoin 4.8.0 fork with no mining: blocks come from
+the chain's seed node and pay the winners of an X-account lottery.
 
   :Licence: MIT
   :Language: Python (>= 3.8)
   :Author: Neil Booth
-  :Ravencoin Conversion: kralverde#0550 
+  :Ravencoin conversion: kralverde (Electrum-RVN-SIG)
 
-Documentation
-=============
+This is `electrumx-ravencoin <https://github.com/Electrum-RVN-SIG/electrumx-ravencoin>`_
+with Xfer's coin classes and a few additions. The full history of ElectrumX
+and of the Ravencoin conversion is kept.
 
-Docker:
-:code:`docker pull kralverde/electrumx-ravencoin:latest`
+What is different from electrumx-ravencoin
+==========================================
 
-Requires :code:`sudo apt-get install python3 python3-pip libleveldb-dev cmake`
+* ``COIN=Xfer`` with ``NET=mainnet``, ``testnet`` or ``regtest`` (daemon RPC
+  ports 38442, 48442 and 28442). Headers are always 80 bytes, X16R/X16RV2
+  hashed; proof of work is not checked, as the node does not check it.
+* Assets work as on Ravencoin (same scripts). Restricted assets, qualifiers
+  and tags are off on Xfer, so their indexes stay empty.
+* An X account's root-asset claim (``XID1``) spends a dummy input that is
+  never a coin; the server skips it.
+* ``blockchain.lottery.block(height)`` decodes a block's lottery records
+  (``XHB1``, ``XHB2`` with the open lottery's seats, ``XVA1``, ``XSD1``,
+  ``XID1``/``XPF1``): who was in the draw, who was paid and their X handles.
+  See ``docs/protocol-methods.rst``.
+* Header notifications no longer stall while blocks arrive faster than the
+  mempool refreshes, and history compaction finishes again.
 
-If you would like a guide on how to set up an Ravencoin Electrumx server
-for personal use or to add to the wider network, please read
-HyperPeek#9099's document `Setting Up an Ravencoin Electrumx Server <https://github.com/Electrum-RVN-SIG/electrumx-ravencoin/blob/master/ElectrumX%20Ravencoin%20How-To.md/>`_.
+Running
+=======
 
-See `readthedocs <https://electrumx-ravencoin.readthedocs.io/>`_.
+Requires Python 3, ``libleveldb-dev`` and an ``xcoind`` with ``-txindex=1``
+(``-assetindex=1`` and ``-addressindex=1`` recommended)::
 
+  pip install -r requirements.txt
+  COIN=Xfer NET=mainnet DB_DIRECTORY=/path/to/db \
+  DAEMON_URL=http://user:pass@127.0.0.1:38442/ \
+  SERVICES=tcp://0.0.0.0:50001 ./electrumx_server
 
-**kralverde#0550** on `discord`_  https://github.com/kralverde
+The general ElectrumX documentation (``docs/``) applies; ``docs/environment.rst``
+lists every setting.
 
-**Neil Booth**  kyuupichan@gmail.com  https://github.com/kyuupichan
+Tests::
 
-.. _discord: https://discord.gg/VuubYncHz4
+  python -m pytest tests
+
+Credits
+=======
+
+ElectrumX by Neil Booth (kyuupichan). Ravencoin conversion by kralverde and
+the Electrum-RVN-SIG contributors. Xfer support by rvnminers-A-and-N. Xfer
+itself is by Nifty Raven.

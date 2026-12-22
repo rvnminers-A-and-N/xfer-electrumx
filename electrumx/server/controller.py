@@ -4,7 +4,8 @@
 #
 # See the file "LICENCE" for information about the copyright
 # and warranty status of this software.
-from asyncio import Event
+from asyncio import Event, create_task, current_task, sleep
+from time import monotonic
 
 from aiorpcx import _version as aiorpcx_version, TaskGroup
 
@@ -33,7 +34,16 @@ class Notifications(object):
 
     # pylint:disable=E0202
 
-    def __init__(self):
+    # How long a block's header waits for the mempool refresh at its height before the tip goes out alone; just
+    # above the mempool refresh interval (5 s), so a prompt refresh keeps the header with the address notifications.
+    HEADER_GRACE = 6.0
+
+    def __init__(self, header_grace=None):
+        self.header_grace = self.HEADER_GRACE if header_grace is None else header_grace
+        self._header_waits = set()
+        self._notified_height = -1
+        self._header_height = -1
+        self._waiting_since = None   # when the oldest block still waiting for the mempool came in
         self._touched_bp = {}
         self._reissued_assets_bp = {}
         self._qualifier_touched_bp = {}
@@ -53,8 +63,10 @@ class Notifications(object):
         self._qualifier_association_touched_mp = {}
         
         self._highest_block = -1
+        self.notify_headers = None
 
     async def _maybe_notify(self):
+        '''Notify when the mempool and the blocks agree on a height; True if it did.'''
         tmp, tbp, tassetsmp, tassetsbp = self._touched_mp, self._touched_bp, self._reissued_assets_mp, self._reissued_assets_bp
         tqtbp, thtbp, tbtbp, tftbp, tvtbp, tqatbp = self._qualifier_touched_bp, self._h160_touched_bp, self._broadcast_touched_bp, self._frozen_touched_bp, self._validator_touched_bp, self._qualifier_association_touched_bp
         tqtmp, thtmp, tbtmp, tftmp, tvtmp, tqatmp = self._qualifier_touched_mp, self._h160_touched_mp, self._broadcast_touched_mp, self._frozen_touched_mp, self._validator_touched_mp, self._qualifier_association_touched_mp
@@ -68,7 +80,7 @@ class Notifications(object):
             # Either we are processing a block and waiting for it to
             # come in, or we have not yet had a mempool update for the
             # new block height
-            return
+            return False
         
         touched = tmp.pop(height, {})
         for old in [h for h in tmp if h <= height]:
@@ -121,14 +133,43 @@ class Notifications(object):
         await self.notify(height, touched, touched_assets, touched_qualifiers_that_tagged, touched_h160s_that_were_tagged,
                           touched_assets_that_made_broadcasts, touched_assets_that_were_frozen, touched_assets_that_validator_changed,
                           touched_qualifiers_that_are_in_validator)
+        self._notified_height = max(self._notified_height, height)
+        self._waiting_since = None
+        self._header_height = -1     # a reorg can bring a lower tip; the sessions skip a tip already sent
+        if self._highest_block > height and self.notify_headers is not None:
+            # newer blocks are still waiting for the mempool: their grace starts now
+            self._wait_for_mempool(self._highest_block)
+        return True
+
+    def _wait_for_mempool(self, height):
+        self._waiting_since = monotonic()
+        task = create_task(self._header_after_grace(height))
+        self._header_waits.add(task)
 
     async def notify(self, height, touched, assets, q, h, b, f, v, qv):
         pass
 
-    async def start(self, height, notify_func):
+    async def start(self, height, notify_func, notify_headers=None):
+        '''notify_headers(height): the new tip alone, for a block whose touched addresses wait for the mempool.'''
         self._highest_block = height
         self.notify = notify_func
+        self.notify_headers = notify_headers
         await self.notify(height, *(set() for _ in range(8)))
+        self._notified_height = height
+
+    async def _send_tip(self):
+        tip = self._highest_block
+        if self._header_height < tip:
+            self._header_height = tip
+            await self.notify_headers(tip)
+
+    async def _header_after_grace(self, height):
+        try:
+            await sleep(self.header_grace)
+            if self._notified_height < height:
+                await self._send_tip()
+        finally:
+            self._header_waits.discard(current_task())
 
     async def on_mempool(self, touched, height, reissued,
                          tag_qualifiers_touched, tag_h160_touched, broadcasts_asset_touched,
@@ -156,7 +197,18 @@ class Notifications(object):
         self._validator_touched_bp[height] = validator_touched
         self._qualifier_association_touched_bp[height] = qualifier_association_touched
         self._highest_block = height
-        await self._maybe_notify()
+        # The addresses a block touched wait for a mempool refresh at its height (no double notification). The
+        # header waits for it too, but only for header_grace: while blocks keep coming faster than the mempool can
+        # match their height, the mempool never syncs and the tip would never be announced (no header for minutes
+        # on a regtest mining every 2 s). Sent at once, the header would run ahead of the address statuses of a
+        # prompt refresh, and a wallet at the tip would count itself synced without the coins paid in that block.
+        # Once the oldest waiting block is past the grace period the mempool is lagging, and each further header
+        # goes out at once.
+        if not await self._maybe_notify() and self.notify_headers is not None:
+            if self._waiting_since is None:
+                self._wait_for_mempool(height)
+            elif monotonic() - self._waiting_since >= self.header_grace:
+                await self._send_tip()
 
 # pylint:disable=W0201
 

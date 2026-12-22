@@ -291,3 +291,86 @@ class RavencoinTestnet(Ravencoin):
     PEERS = [
         "rvn4lyfe.com t50011 s50012",
     ]
+
+
+class Xfer(Ravencoin):
+    '''Xfer (X Coin, XFER): a fork of Ravencoin 4.8.0 with no mining.
+
+    Blocks are made one a minute by the chain's seed node and pay the
+    winners of a lottery; the header still names X16R/X16RV2, but proof of
+    work is not checked by the node, so neither is it here. Headers stay
+    80 bytes for good: KAWPOW is moved to 2100-01-01, a header that late is
+    refused by the node as too far in the future, and this class never
+    reads the 120-byte form.
+
+    Height 0: the node computes its genesis constant with X16R even where
+    the genesis time is past the X16RV2 switch (main net). With a zero
+    previous-block hash X16R and X16RV2 pick BLAKE for all sixteen rounds,
+    so the two give the same hash and no special case is needed; the
+    tests check every network's genesis against its constant both ways.
+
+    Assets are Ravencoin's (same scripts); restricted assets, qualifiers
+    and tags are switched off by consensus, so their indexes stay empty.
+    '''
+    NAME = "Xfer"
+    SHORTNAME = "XFER"
+    NET = "mainnet"
+    XPUB_VERBYTES = bytes.fromhex("0488B21E")
+    XPRV_VERBYTES = bytes.fromhex("0488ADE4")
+    P2PKH_VERBYTE = bytes.fromhex("4C")     # 76, 'X…'
+    P2SH_VERBYTES = [bytes.fromhex("8B")]   # 139, 'x…'
+    WIF_BYTE = bytes.fromhex("CC")          # 204
+    GENESIS_HASH = ('7c790cdb7a233c020cb71346082709a1'
+                    '85eb6577643a327349112d425a712beb')
+    X16RV2_ACTIVATION_TIME = 1569945600
+    # Coin.__new__ needs a positive time; 2100-01-01, never reached.
+    KAWPOW_ACTIVATION_TIME = 4102444800
+    KAWPOW_ACTIVATION_HEIGHT = -1
+
+    # Estimates for the sync progress line only (a young chain).
+    CHAIN_SIZE = 0
+    CHAIN_SIZE_HEIGHT = 0
+    AVG_BLOCK_SIZE = 1_000
+
+    RPC_PORT = 38442
+    REORG_LIMIT = 60
+    # blockchain.lottery.block decodes the coinbase's lottery records.
+    LOTTERY_RECORDS = True
+    PEERS = []
+
+    @classmethod
+    def static_header_offset(cls, height):
+        '''Every Xfer header is 80 bytes.'''
+        return height * cls.BASIC_HEADER_SIZE
+
+    @classmethod
+    def header_hash(cls, header):
+        '''X16RV2 from the network's switch time, X16R before it.'''
+        if len(header) != cls.BASIC_HEADER_SIZE:
+            raise CoinError(f'Xfer headers are {cls.BASIC_HEADER_SIZE} bytes, '
+                            f'not {len(header)}')
+        timestamp = util.unpack_le_uint32_from(header, 68)[0]
+        if timestamp >= cls.X16RV2_ACTIVATION_TIME:
+            return x16rv2_hash.getPoWHash(header)
+        return x16r_hash.getPoWHash(header)
+
+
+class XferTestnet(Xfer):
+    NET = "testnet"
+    XPUB_VERBYTES = bytes.fromhex("043587CF")
+    XPRV_VERBYTES = bytes.fromhex("04358394")
+    P2PKH_VERBYTE = bytes.fromhex("8C")     # 140, 'y…'
+    P2SH_VERBYTES = [bytes.fromhex("C8")]   # 200
+    WIF_BYTE = bytes.fromhex("F7")          # 247
+    GENESIS_HASH = ('f30becee764cae209a8c7f00e0bd2de3'
+                    '4b7ef4645d7b776dbd066c8d0600c002')
+    X16RV2_ACTIVATION_TIME = 1567533600
+    RPC_PORT = 48442
+
+
+class XferRegtest(XferTestnet):
+    NET = "regtest"
+    GENESIS_HASH = ('1dc800dace1cc1222e03ba3c7852f60d'
+                    '379539074bba923599d0458aeba2b2e4')
+    X16RV2_ACTIVATION_TIME = 1569931200
+    RPC_PORT = 28442
