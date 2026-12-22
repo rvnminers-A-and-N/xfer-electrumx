@@ -1806,7 +1806,7 @@ class ElectrumX(SessionBase):
         among the block's other transactions.  Values in base units.
         '''
         height = non_negative_integer(height)
-        raw_header = await self.raw_header(height)
+        raw_header = await self.session_mgr.raw_header(height)
         block_hash = hash_to_hex_str(self.coin.header_hash(raw_header))
         mgr = self.session_mgr
         cache = getattr(mgr, '_lottery_cache', None)

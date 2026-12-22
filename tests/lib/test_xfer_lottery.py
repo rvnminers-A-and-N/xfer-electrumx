@@ -193,3 +193,21 @@ def test_bad_seats_say_why(items, err):
 
 def test_no_witness_means_no_seats():
     assert xl.read_seats([]) == ([], [], None)
+
+
+def test_python_ripemd160_matches_the_vectors():
+    from electrumx.lib.ripemd160 import ripemd160 as py
+    assert py(b'').hex() == '9c1185a5c5e9fc54612808977ee8f548b2258d31'
+    assert py(b'abc').hex() == '8eb208f7e05d987a9b044a8e98c6b087f15a0bfc'
+    assert py(b'message digest').hex() == '5d0689ef49d2fae572b881b123a85ffa21595f36'
+    assert py(b'a' * 1000) == xl.ripemd160(b'a' * 1000)
+
+
+def test_lottery_ids_without_openssl_ripemd160(monkeypatch):
+    from electrumx.lib import hash as lib_hash
+
+    def refuse(x):
+        raise ValueError('unsupported hash type ripemd160')
+    monkeypatch.setattr(lib_hash, 'ripemd160', refuse)
+    tx, _ = tx_of(REC['coinbase_6'])
+    assert xl.coinbase_lottery(XferRegtest, tx)['winners'][0]['id'] == NFTRVN_ID

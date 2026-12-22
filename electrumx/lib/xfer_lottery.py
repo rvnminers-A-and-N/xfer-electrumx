@@ -29,7 +29,17 @@ node did that when it accepted the block.
 
 import struct
 
-from electrumx.lib.hash import sha256, ripemd160, hash_to_hex_str, Base58
+from electrumx.lib.hash import sha256, hash_to_hex_str, Base58
+from electrumx.lib import hash as lib_hash
+from electrumx.lib.ripemd160 import ripemd160 as _py_ripemd160
+
+
+def ripemd160(x):
+    '''RIPEMD-160 from OpenSSL, or in Python where OpenSSL 3 left it out.'''
+    try:
+        return lib_hash.ripemd160(x)
+    except ValueError:
+        return _py_ripemd160(bytes(x))
 
 RECORD_MEMBERS = b'XHB1'
 RECORD_OPEN = b'XHB2'
