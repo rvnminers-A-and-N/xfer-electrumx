@@ -219,6 +219,10 @@ class Daemon(object):
         rest_url = f'rest/block/{hex_hash}.bin'
         return await self._send(self._get_to_file, rest_url, filename)
 
+    async def raw_block_hex(self, hex_hash):
+        '''Return the serialized block with the given hash, in hex.'''
+        return await self._send_single('getblock', (hex_hash, 0))
+
     async def mempool_hashes(self):
         '''Update our record of the daemon's mempool hashes.'''
         return await self._send_single('getrawmempool')

@@ -32,6 +32,7 @@ import electrumx
 from electrumx.lib.merkle import MerkleCache
 from electrumx.lib.text import sessions_lines
 from electrumx.lib import util
+from electrumx.lib import xfer_lottery
 from electrumx.lib.hash import (sha256, hash_to_hex_str, hex_str_to_hash, HASHX_LEN, Base58Error,
                                 double_sha256)
 
@@ -1796,6 +1797,40 @@ class ElectrumX(SessionBase):
         self.bump_cost(1.0)
         return await self.daemon_request('getrawtransaction', tx_hash, verbose)
 
+    async def lottery_block(self, height):
+        '''blockchain.lottery.block(height): an Xfer block's lottery records.
+
+        The coinbase's draw (members, the seed's stamps and signature, the
+        open lottery's pot, seats and line, and who was paid, with their X
+        handles where a record names them) and the X account claims (XID1)
+        among the block's other transactions.  Values in base units.
+        '''
+        height = non_negative_integer(height)
+        raw_header = await self.raw_header(height)
+        block_hash = hash_to_hex_str(self.coin.header_hash(raw_header))
+        mgr = self.session_mgr
+        cache = getattr(mgr, '_lottery_cache', None)
+        if cache is None:
+            cache = mgr._lottery_cache = pylru.lrucache(256)
+        if block_hash in cache:
+            self.bump_cost(0.1)
+            return cache[block_hash]
+        raw_hex = await self.daemon_request('raw_block_hex', block_hash)
+        raw = bytes.fromhex(raw_hex)
+        self.bump_cost(1.0 + len(raw) / 100_000)
+        deserializer = self.coin.DESERIALIZER(raw, start=len(raw_header))
+        count = deserializer.read_varint()
+        txs, tx_hashes = [], []
+        for _ in range(count):
+            tx, tx_hash = deserializer.read_tx_and_hash()
+            txs.append(tx)
+            tx_hashes.append(tx_hash)
+        result = xfer_lottery.block_lottery(self.coin, txs, tx_hashes)
+        result['height'] = height
+        result['block_hash'] = block_hash
+        cache[block_hash] = result
+        return result
+
     async def list_addresses_by_asset(self, asset: str, onlytotal=False, count=1000, start=0):
         if not isinstance(asset, str):
             raise RPCError(BAD_REQUEST, '"asset" must be a string')
@@ -2206,6 +2241,9 @@ class ElectrumX(SessionBase):
             'blockchain.asset.frozen_history': self.restricted_frozen_history,
             'blockchain.asset.restricted_associations_history': self.lookup_qualifier_associations_history,
         }
+
+        if getattr(self.coin, 'LOTTERY_RECORDS', False):
+            handlers['blockchain.lottery.block'] = self.lottery_block
 
         self.request_handlers = handlers
 

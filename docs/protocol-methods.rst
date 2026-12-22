@@ -1893,3 +1893,68 @@ Only the first :func:`server.version` message is accepted.
 
   ["ElectrumX 1.2.1", "1.2"]
 
+
+blockchain.lottery.block
+========================
+
+Xfer (``COIN=Xfer``) only. Return the lottery records of a block.
+
+**Signature**
+
+  .. function:: blockchain.lottery.block(height)
+
+  *height*
+
+    The height of a block, a non-negative integer.
+
+**Result**
+
+  A dictionary with the following keys. Values are in base units
+  (1 XFER = 100,000,000). Signatures and stamps are shown, not checked:
+  the node checked them when it accepted the block.
+
+  * *height*, *block_hash*, *coinbase_txid*
+
+  * *records*
+
+    The coinbase's records, each a dictionary with *record* (``XHB1``,
+    ``XHB2``, ``XVA1`` or ``XSD1``), *n* (the output) and the record's
+    fields: *members* (XHB1, payout ids), *root* and *pot* (XHB2),
+    *stamps* (XVA1, each with *handle*, *id* and *stamp*), *signature*
+    (XSD1).
+
+  * *members*, *stamped*, *seed_signed*
+
+    How many ids the draw was among, how many X handles the seed stamped,
+    and whether the seed's signature is there.
+
+  * *open*, and with it *pot*, *root*, *seats*, *line* and
+    *seats_error* (only when the seats could not be read)
+
+    Whether the block is under the open lottery. Seats and the line are
+    read from the coinbase's witness; each has *id*, *handle*,
+    *verified*, *last_heard*, *script*, and for a seat *seated_at*.
+
+  * *winners*
+
+    The coinbase outputs that pay coins: *n*, *value*, *id* (Hash160 of
+    the script, as the node prints it), *address* when the script is
+    P2PKH or P2SH, and *handle* when a stamp or a seat names the id.
+
+  * *claims*
+
+    The X account claims (``XID1``) among the block's other transactions:
+    *txid*, *n*, *handle*, and *proof* (whether an ``XPF1`` site proof is
+    attached).
+
+**Example Result**
+
+::
+
+  {
+    "records": [{"record": "XHB1", "members": ["24ac0ea681db67b466a8f2d54d032501cd1c54b8"], "n": 1}],
+    "winners": [{"n": 0, "value": 500000000000, "id": "24ac0ea681db67b466a8f2d54d032501cd1c54b8",
+                 "address": "yWJA2FWase1wxyeKx4uGw9SQaZ4gnH3X6x"}],
+    "members": 1, "stamped": 0, "seed_signed": false, "open": false,
+    "coinbase_txid": "...", "claims": [], "height": 6, "block_hash": "..."
+  }

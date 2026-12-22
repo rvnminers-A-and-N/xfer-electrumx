@@ -334,6 +334,8 @@ class Xfer(Ravencoin):
 
     RPC_PORT = 38442
     REORG_LIMIT = 60
+    # blockchain.lottery.block decodes the coinbase's lottery records.
+    LOTTERY_RECORDS = True
     PEERS = []
 
     @classmethod
