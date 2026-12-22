@@ -1,15 +1,23 @@
-===============================================
-xfer-electrumx - ElectrumX for Xfer (X Coin)
-===============================================
+.. image:: assets/brand/icon.png
+   :width: 128px
+   :align: center
+   :alt: Xfer ElectrumX
 
-An Electrum server for `Xfer <https://github.com/NiftyRaven/x-coin>`_
-(X Coin, XFER), a Ravencoin 4.8.0 fork with no mining: blocks come from
-the chain's seed node and pay the winners of an X-account lottery.
+==============
+Xfer ElectrumX
+==============
 
-  :Licence: MIT
-  :Language: Python (>= 3.8)
-  :Author: Neil Booth
-  :Ravencoin conversion: kralverde (Electrum-RVN-SIG)
+This server indexes `X Coin (XFER) <https://github.com/NiftyRaven/x-coin>`_
+for Electrum wallets. Xfer is a Ravencoin 4.8.0 fork. Its seed node
+produces blocks and pays X-account lottery winners without mining.
+
+See Running_ for node requirements and the launch command, or read the
+`protocol methods <docs/protocol-methods.rst>`_ for the lottery API.
+
+:Licence: MIT
+:Language: Python (>= 3.8)
+:Author: Neil Booth
+:Ravencoin conversion: kralverde (Electrum-RVN-SIG)
 
 This is `electrumx-ravencoin <https://github.com/Electrum-RVN-SIG/electrumx-ravencoin>`_
 with Xfer's coin classes and a few additions. The full history of ElectrumX
