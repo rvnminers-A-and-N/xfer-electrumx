@@ -23,8 +23,21 @@ An id is Hash160 of a payout script, shown as the node prints a uint160
 are kept in the coinbase's witness: a 32-byte item, then the state body cut
 into 520-byte items.
 
-This module only reads the records.  It checks no signature or stamp: the
-node did that when it accepted the block.
+The seed signs each block's draw with the attestor key the node has in
+its chain parameters (main and test net; regtest has none):
+
+  XSD1 under XHB1: SHA256("xcoin-xsd-v1" || prev block hash || height u32 LE
+                   || the XHB1 ids, as written)
+  XSD1 under XHB2: SHA256("xcoin-xsd-v2" || prev block hash || height u32 LE
+                   || the XHB2 root || the pot u64 LE)
+  an XVA1 stamp:   SHA256("xcoin-xva-v1" || the id || the handle, lower case)
+
+(src/lottery.cpp: SeedBlockDigest, SeedDigestV2, AttestDigest.)  With the
+block's height and previous hash, coinbase_lottery recovers the key from
+each signature and compares it with the coin's XATTESTOR_PUB.  The node
+already refused any block where these fail, so on a server's own chain
+they hold; a wallet that wants the seed's word, not the server's, checks
+the same with the coinbase and its merkle branch (the same digests).
 '''
 
 import struct
@@ -32,6 +45,7 @@ import struct
 from electrumx.lib.hash import sha256, hash_to_hex_str, Base58
 from electrumx.lib import hash as lib_hash
 from electrumx.lib.ripemd160 import ripemd160 as _py_ripemd160
+from electrumx.lib import secp256k1
 
 
 def ripemd160(x):
@@ -40,6 +54,10 @@ def ripemd160(x):
         return lib_hash.ripemd160(x)
     except ValueError:
         return _py_ripemd160(bytes(x))
+
+SEED_DIGEST_MAGIC = b'xcoin-xsd-v1'
+SEED_DIGEST_MAGIC_V2 = b'xcoin-xsd-v2'
+ATTEST_DIGEST_MAGIC = b'xcoin-xva-v1'
 
 RECORD_MEMBERS = b'XHB1'
 RECORD_OPEN = b'XHB2'
@@ -259,6 +277,62 @@ def read_seats(witness):
     return seats, line, None
 
 
+def seed_digest(height, prev_hash, ids):
+    '''What the seed signs under XHB1 (SeedBlockDigest).  prev_hash and the
+    20-byte ids in their internal byte order, as in the header and record.'''
+    return sha256(SEED_DIGEST_MAGIC + bytes(prev_hash) + struct.pack('<I', height & 0xffffffff)
+                  + b''.join(bytes(i) for i in ids))
+
+
+def seed_digest_v2(height, prev_hash, root, pot):
+    '''What the seed signs under XHB2 (SeedDigestV2).'''
+    return sha256(SEED_DIGEST_MAGIC_V2 + bytes(prev_hash) + struct.pack('<I', height & 0xffffffff)
+                  + bytes(root) + struct.pack('<Q', pot))
+
+
+def attest_digest(ident, handle):
+    '''What the seed signs for an X handle's stamp (AttestDigest).'''
+    return sha256(ATTEST_DIGEST_MAGIC + bytes(ident) + handle.encode('ascii'))
+
+
+def _raw(rev_hex):
+    return bytes.fromhex(rev_hex)[::-1]
+
+
+def check_signatures(coin, records, height, prev_hash, check_stamps=False):
+    '''Check the seed's block signature, and with check_stamps its stamps,
+    among a coinbase's decoded records.  Returns (seed_signature,
+    stamps_checked) where seed_signature is 'valid', 'invalid', 'missing'
+    (a draw without XSD1), 'none' (no draw in this coinbase) or 'unchecked'
+    (no attestor key for this network, or no height and previous hash).
+    Each stamp gets 'valid' when they are checked.  A key recovery takes
+    some milliseconds in Python, and a block can carry up to 1024 stamps,
+    so stamps are checked only on request.'''
+    pub = getattr(coin, 'XATTESTOR_PUB', None)
+    by_kind = {}
+    for rec in records:
+        by_kind.setdefault(rec['record'], rec)
+    draw = by_kind.get(RECORD_OPEN.decode()) or by_kind.get(RECORD_MEMBERS.decode())
+    if not pub or height is None or prev_hash is None or len(prev_hash) != 32:
+        return 'unchecked', False
+    for rec in records:
+        if check_stamps and rec['record'] == RECORD_STAMPS.decode():
+            for stamp in rec['stamps']:
+                stamp['valid'] = secp256k1.verify_compact(
+                    pub, attest_digest(_raw(stamp['id']), stamp['handle']), bytes.fromhex(stamp['stamp']))
+    if draw is None:
+        return 'none', check_stamps
+    sig = by_kind.get(RECORD_SEED_SIG.decode())
+    if sig is None:
+        return 'missing', check_stamps
+    if draw['record'] == RECORD_OPEN.decode():
+        digest = seed_digest_v2(height, prev_hash, _raw(draw['root']), draw['pot'])
+    else:
+        digest = seed_digest(height, prev_hash, [_raw(m) for m in draw['members']])
+    ok = secp256k1.verify_compact(pub, digest, bytes.fromhex(sig['signature']))
+    return ('valid' if ok else 'invalid'), check_stamps
+
+
 def script_address(coin, script):
     '''The address of a P2PKH or P2SH script (an asset suffix allowed after
     a P2PKH), or None.'''
@@ -271,11 +345,13 @@ def script_address(coin, script):
     return None
 
 
-def coinbase_lottery(coin, tx):
+def coinbase_lottery(coin, tx, height=None, prev_hash=None, check_stamps=False):
     '''What an Xfer coinbase says of its draw.
 
     tx is a deserialized transaction (electrumx.lib.tx.Tx).  Values are in
-    base units (satoshis).'''
+    base units (satoshis).  With the block's height and previous block hash
+    (internal byte order, as in the header) the seed's signature and stamps
+    is checked, and with check_stamps the stamps (check_signatures).'''
     records = []
     handles = {}
     result = {
@@ -305,6 +381,10 @@ def coinbase_lottery(coin, tx):
             result['open'] = True
             result['pot'] = rec['pot']
             result['root'] = rec['root']
+    result['seed_signature'], checked = check_signatures(coin, records, height, prev_hash, check_stamps)
+    if checked:
+        result['stamps_valid'] = sum(1 for rec in records if rec['record'] == RECORD_STAMPS.decode()
+                                     for stamp in rec['stamps'] if stamp.get('valid'))
     if result['open']:
         witness = tx.witness[0] if tx.witness else []
         seats, line, error = read_seats([bytes.fromhex(item) if isinstance(item, str) else bytes(item)
@@ -329,10 +409,10 @@ def coinbase_lottery(coin, tx):
     return result
 
 
-def block_lottery(coin, txs, tx_hashes):
+def block_lottery(coin, txs, tx_hashes, height=None, prev_hash=None, check_stamps=False):
     '''The lottery records of a block: its coinbase's draw, and the X
     account claims (XID1) among its other transactions.'''
-    result = coinbase_lottery(coin, txs[0])
+    result = coinbase_lottery(coin, txs[0], height, prev_hash, check_stamps)
     result['coinbase_txid'] = hash_to_hex_str(tx_hashes[0])
     claims = []
     for tx, tx_hash in zip(txs[1:], tx_hashes[1:]):

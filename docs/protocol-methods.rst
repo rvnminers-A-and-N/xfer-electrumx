@@ -1901,17 +1901,26 @@ Xfer (``COIN=Xfer``) only. Return the lottery records of a block.
 
 **Signature**
 
-  .. function:: blockchain.lottery.block(height)
+  .. function:: blockchain.lottery.block(height, check_stamps=false)
 
   *height*
 
     The height of a block, a non-negative integer.
 
+  *check_stamps*
+
+    Whether to check each XVA1 stamp against the attestor key too (a
+    boolean, default false). It costs a key recovery per stamp and is
+    charged per stamp.
+
 **Result**
 
   A dictionary with the following keys. Values are in base units
-  (1 XFER = 100,000,000). Signatures and stamps are shown, not checked:
-  the node checked them when it accepted the block.
+  (1 XFER = 100,000,000). The seed's signature is checked against the
+  network's attestor key (the node's chain parameters); the node itself
+  accepts no block where it fails, so on the server's chain it holds.
+  A wallet that wants the seed's word rather than the server's checks the
+  same digests itself, from the coinbase and its merkle branch.
 
   * *height*, *block_hash*, *coinbase_txid*
 
@@ -1920,13 +1929,29 @@ Xfer (``COIN=Xfer``) only. Return the lottery records of a block.
     The coinbase's records, each a dictionary with *record* (``XHB1``,
     ``XHB2``, ``XVA1`` or ``XSD1``), *n* (the output) and the record's
     fields: *members* (XHB1, payout ids), *root* and *pot* (XHB2),
-    *stamps* (XVA1, each with *handle*, *id* and *stamp*), *signature*
-    (XSD1).
+    *stamps* (XVA1, each with *handle*, *id* and *stamp*, and *valid*
+    with *check_stamps*), *signature* (XSD1).
 
   * *members*, *stamped*, *seed_signed*
 
     How many ids the draw was among, how many X handles the seed stamped,
     and whether the seed's signature is there.
+
+  * *seed_signature*
+
+    ``valid`` or ``invalid``: the seed's signature (XSD1) checked against
+    the attestor key; ``missing``: a draw without one; ``none``: no draw
+    in this coinbase; ``unchecked``: the network has no attestor key
+    (regtest). The signed digest is SHA256 of ``xcoin-xsd-v1``, the
+    previous block hash, the height (4 bytes, little-endian) and the XHB1
+    ids as written; under the open lottery ``xcoin-xsd-v2``, the previous
+    block hash, the height, the XHB2 root and the pot (8 bytes,
+    little-endian). A stamp signs ``xcoin-xva-v1``, the id and the handle
+    in lower case.
+
+  * *stamps_valid* (with *check_stamps* only)
+
+    How many stamps the attestor key signed.
 
   * *open*, and with it *pot*, *root*, *seats*, *line* and
     *seats_error* (only when the seats could not be read)
@@ -1955,6 +1980,6 @@ Xfer (``COIN=Xfer``) only. Return the lottery records of a block.
     "records": [{"record": "XHB1", "members": ["24ac0ea681db67b466a8f2d54d032501cd1c54b8"], "n": 1}],
     "winners": [{"n": 0, "value": 500000000000, "id": "24ac0ea681db67b466a8f2d54d032501cd1c54b8",
                  "address": "yWJA2FWase1wxyeKx4uGw9SQaZ4gnH3X6x"}],
-    "members": 1, "stamped": 0, "seed_signed": false, "open": false,
+    "members": 1, "stamped": 0, "seed_signed": false, "seed_signature": "unchecked", "open": false,
     "coinbase_txid": "...", "claims": [], "height": 6, "block_hash": "..."
   }

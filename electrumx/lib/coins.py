@@ -336,6 +336,13 @@ class Xfer(Ravencoin):
     REORG_LIMIT = 60
     # blockchain.lottery.block decodes the coinbase's lottery records.
     LOTTERY_RECORDS = True
+    # The seed's attestor key (chainparams vXAttestorPub, the same on main
+    # and test net): blockchain.lottery.block checks XSD1 and XVA1 with it.
+    XATTESTOR_PUB = bytes.fromhex('03e6aa360762777b19f3f234a3829b14'
+                                  '57df8125f8a35bfe1d864828c69c517b52')
+    # Default peers: none yet. Our public X Coin servers go here once they
+    # run (placeholder: 'electrumx.<domain> s50002 t50001'); until then a
+    # server only knows the peers its operator configures.
     PEERS = []
 
     @classmethod
@@ -370,6 +377,8 @@ class XferTestnet(Xfer):
 
 class XferRegtest(XferTestnet):
     NET = "regtest"
+    # No attestor on regtest: the node neither writes nor needs XSD1/XVA1.
+    XATTESTOR_PUB = None
     GENESIS_HASH = ('1dc800dace1cc1222e03ba3c7852f60d'
                     '379539074bba923599d0458aeba2b2e4')
     X16RV2_ACTIVATION_TIME = 1569931200
