@@ -253,7 +253,11 @@ try:
     # get_meta counts the mempool by default, and the reissue is back there
     conf = c.call('blockchain.asset.get_meta', 'NFTRVN/GOLD', False)['sats_in_circulation']
     check(conf == round(supply * COIN) == 1000 * COIN, f'after the reorg the confirmed supply is the node\'s ({conf / COIN})')
-    pend = c.call('blockchain.asset.get_meta', 'NFTRVN/GOLD')['sats_in_circulation']
+    # the server refreshes its mempool on its own timer, so the returned reissue can take a moment to show
+    try:
+        pend = wait(lambda: c.call('blockchain.asset.get_meta', 'NFTRVN/GOLD')['sats_in_circulation'] == 1500 * COIN and 1500 * COIN, 'mempool view', 60)
+    except RuntimeError:
+        pend = c.call('blockchain.asset.get_meta', 'NFTRVN/GOLD')['sats_in_circulation']
     check(pend == 1500 * COIN, f'with the mempool the reissue shows again ({pend / COIN})')
     rpc('prioritisetransaction', rtx, 0, 10 * COIN)
     mine(1)
