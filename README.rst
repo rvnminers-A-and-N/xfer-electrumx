@@ -36,7 +36,8 @@ What is different from electrumx-ravencoin
 * ``blockchain.lottery.block(height)`` decodes a block's lottery records
   (``XHB1``, ``XHB2`` with the open lottery's seats, ``XVA1``, ``XSD1``,
   ``XID1``/``XPF1``): who was in the draw, who was paid and their X handles.
-  See ``docs/protocol-methods.rst``.
+  It checks the seed's block signature (``XSD1``) against the network's
+  attestor key, and on request each stamp. See ``docs/protocol-methods.rst``.
 * Header notifications no longer stall while blocks arrive faster than the
   mempool refreshes, and history compaction finishes again.
 

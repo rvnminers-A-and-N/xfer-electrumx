@@ -1797,24 +1797,34 @@ class ElectrumX(SessionBase):
         self.bump_cost(1.0)
         return await self.daemon_request('getrawtransaction', tx_hash, verbose)
 
-    async def lottery_block(self, height):
-        '''blockchain.lottery.block(height): an Xfer block's lottery records.
+    async def lottery_block(self, height, check_stamps=False):
+        '''blockchain.lottery.block(height, check_stamps=false): an Xfer
+        block's lottery records.
 
         The coinbase's draw (members, the seed's stamps and signature, the
         open lottery's pot, seats and line, and who was paid, with their X
         handles where a record names them) and the X account claims (XID1)
         among the block's other transactions.  Values in base units.
+
+        seed_signature: the seed's block signature (XSD1) checked against
+        the network's attestor key: 'valid', 'invalid', 'missing', 'none'
+        (no draw), or 'unchecked' (regtest has no attestor key).  With
+        check_stamps each XVA1 stamp carries 'valid' and stamps_valid counts
+        them; that costs a key recovery per stamp, charged per stamp.
         '''
         height = non_negative_integer(height)
+        if check_stamps not in (True, False):
+            raise RPCError(BAD_REQUEST, '"check_stamps" must be a boolean')
         raw_header = await self.session_mgr.raw_header(height)
         block_hash = hash_to_hex_str(self.coin.header_hash(raw_header))
         mgr = self.session_mgr
         cache = getattr(mgr, '_lottery_cache', None)
         if cache is None:
             cache = mgr._lottery_cache = pylru.lrucache(256)
-        if block_hash in cache:
+        key = (block_hash, check_stamps)
+        if key in cache:
             self.bump_cost(0.1)
-            return cache[block_hash]
+            return cache[key]
         raw_hex = await self.daemon_request('raw_block_hex', block_hash)
         raw = bytes.fromhex(raw_hex)
         self.bump_cost(1.0 + len(raw) / 100_000)
@@ -1825,10 +1835,17 @@ class ElectrumX(SessionBase):
             tx, tx_hash = deserializer.read_tx_and_hash()
             txs.append(tx)
             tx_hashes.append(tx_hash)
-        result = xfer_lottery.block_lottery(self.coin, txs, tx_hashes)
+        prev_hash = raw_header[4:36]
+        result = await asyncio.get_running_loop().run_in_executor(
+            None, xfer_lottery.block_lottery, self.coin, txs, tx_hashes, height, prev_hash)
+        if check_stamps and result.get('stamped'):
+            self.bump_cost(0.05 * result['stamped'])
+            result = await asyncio.get_running_loop().run_in_executor(
+                None, partial(xfer_lottery.block_lottery, self.coin, txs, tx_hashes, height, prev_hash,
+                              check_stamps=True))
         result['height'] = height
         result['block_hash'] = block_hash
-        cache[block_hash] = result
+        cache[key] = result
         return result
 
     async def list_addresses_by_asset(self, asset: str, onlytotal=False, count=1000, start=0):
